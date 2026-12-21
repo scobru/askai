@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/askai/config"
+OPENROUTER_URL="https://openrouter.ai/api/v1"
+
+die() { echo "Errore: $*" >&2; exit 1; }
+
+setup() {
+  local provider model url="" key="" list models
+  echo "Provider:" >&2
+  PS3="Scelta: "
+  select provider in openrouter ollama; do [ -n "$provider" ] && break; done
+  [ -n "$provider" ] || die "setup annullato."
+
+  if [ "$provider" = ollama ]; then
+    read -rp "URL Ollama [http://localhost:11434]: " url
+    url="${url:-http://localhost:11434}"
+    [[ "$url" == *://* ]] || url="http://$url"
+    url="${url%/}"
+    list=$(curl -fsS "$url/api/tags") || die "Ollama non raggiungibile su $url (è avviato?)."
+    models=$(jq -r '.models[].name' <<<"$list")
+    [ -n "$models" ] || die "nessun modello installato. Scaricane uno: ollama pull llama3.2"
+  else
+    read -rsp "API key OpenRouter (invio = usa OPENROUTER_API_KEY): " key
+    echo >&2
+    [ -n "$key${OPENROUTER_API_KEY:-}" ] || die "serve una API key."
+    list=$(curl -fsS "$OPENROUTER_URL/models") || die "impossibile scaricare la lista modelli."
+    # solo i modelli gratuiti; openrouter/free sceglie da solo
+    models=$(echo openrouter/free; jq -r '.data[].id | select(endswith(":free"))' <<<"$list" | sort)
+  fi
+
+  echo "Modello:" >&2
+  # shellcheck disable=SC2086 # i nomi dei modelli non contengono spazi
+  select model in $models; do [ -n "$model" ] && break; done
+  [ -n "$model" ] || die "setup annullato."
+
+  mkdir -p "$(dirname "$CONFIG")"
+  (
+    umask 077
+    printf 'PROVIDER=%q\nMODEL=%q\nOLLAMA_URL=%q\nSAVED_KEY=%q\n' \
+      "$provider" "$model" "$url" "$key" >"$CONFIG.tmp"
+  )
+  mv "$CONFIG.tmp" "$CONFIG"
+  echo "Salvato in $CONFIG ($provider, $model)." >&2
+}
+
+if [ "${1:-}" = "--setup" ]; then
+  command -v jq >/dev/null || die "installa jq."
+  setup
+  exit 0
+fi
+
+if [ $# -eq 0 ]; then
+  echo "Uso: $(basename "$0") \"comando linux per fare questo\"" >&2
+  echo "     $(basename "$0") --setup" >&2
+  exit 1
+fi
+
+command -v jq >/dev/null || die "installa jq."
+
+PROVIDER=openrouter MODEL=openrouter/free OLLAMA_URL="" SAVED_KEY=""
+if [ -f "$CONFIG" ]; then
+  # shellcheck source=/dev/null
+  # shellcheck source=/dev/null
+  . "$CONFIG"
+elif [ -z "${OPENROUTER_API_KEY:-}" ]; then
+  [ -t 0 ] || die "non configurato. Esegui: $(basename "$0") --setup"
+  setup
+  # shellcheck source=/dev/null
+  . "$CONFIG"
+fi
+
+AUTH=""
+if [ "$PROVIDER" = ollama ]; then
+  API="$OLLAMA_URL/v1"
+else
+  API="$OPENROUTER_URL"
+  KEY="${OPENROUTER_API_KEY:-$SAVED_KEY}"
+  [ -n "$KEY" ] || die "API key mancante. Esegui: $(basename "$0") --setup"
+  AUTH="Authorization: Bearer $KEY"
+fi
+
+PAYLOAD=$(jq -n \
+  --arg model "$MODEL" \
+  --arg prompt "$*" \
+  '{
+    model: $model,
+    messages: [
+      {
+        role: "system",
+        content: "Sei un assistente esperto di Linux da terminale. Rispondi in modo conciso e diretto: fornisci prima il comando esatto e poi una breve spiegazione se necessaria. Rispondi nella stessa lingua usata nel prompt."
+      },
+      {
+        role: "user",
+        content: $prompt
+      }
+    ]
+  }')
+
+# header letto da file descriptor: la key non compare in `ps`
+RESPONSE=$(curl -sS "$API/chat/completions" \
+  -H "Content-Type: application/json" \
+  -H @<(printf '%s\n' "$AUTH") \
+  -d "$PAYLOAD")
+
+ERROR=$(jq -r '.error | if type == "object" then .message else . end // empty' <<<"$RESPONSE") ||
+  die "risposta non valida: ${RESPONSE:0:200}"
+[ -z "$ERROR" ] || die "$PROVIDER: $ERROR"
+
+jq -r '.choices[0].message.content // empty' <<<"$RESPONSE"
