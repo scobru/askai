@@ -16,7 +16,7 @@ askai --setup
 
 ## Windows
 
-Usa `askai.ps1` (PowerShell 5.1 o successivo, niente `jq`); `askai.cmd` lo lancia da cmd e PowerShell. Risponde con comandi PowerShell invece che Linux.
+Usa `askai.ps1` (PowerShell 5.1 o successivo, niente `jq`); `askai.cmd` lo lancia da cmd e PowerShell. Anche qui risponde con comandi Linux.
 
 ```powershell
 git clone https://github.com/scobru/askai

@@ -70,7 +70,7 @@ if ($cfg.provider -eq 'ollama') {
 $body = @{
     model    = $cfg.model
     messages = @(
-        @{ role = 'system'; content = 'Sei un assistente esperto di Windows e PowerShell da terminale. Rispondi in modo conciso e diretto: fornisci prima il comando esatto e poi una breve spiegazione se necessaria. Rispondi nella stessa lingua usata nel prompt.' }
+        @{ role = 'system'; content = 'Sei un assistente esperto di Linux da terminale. Rispondi in modo conciso e diretto: fornisci prima il comando esatto e poi una breve spiegazione se necessaria. Rispondi nella stessa lingua usata nel prompt.' }
         @{ role = 'user'; content = ($args -join ' ') }
     )
 } | ConvertTo-Json -Depth 4
